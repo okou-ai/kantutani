@@ -12,7 +12,7 @@ use std::{
 };
 
 pub fn hc() -> Command {
-    Command::new(env::var_os("KANTATUNI_HC").unwrap_or_else(|| "hc".into()))
+    Command::new(env::var_os("KANTUTANI_HC").unwrap_or_else(|| "hc".into()))
 }
 
 #[derive(Deserialize)]
@@ -54,7 +54,7 @@ impl Core {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
-            .context("cannot start hc connect. Install Herdr Core or set KANTATUNI_HC")?;
+            .context("cannot start hc connect. Install Herdr Core or set KANTUTANI_HC")?;
         let input = process.stdin.take().unwrap();
         let mut reader = BufReader::new(process.stdout.take().unwrap());
         let (tx, replies) = sync_channel(1);

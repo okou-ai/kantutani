@@ -14,8 +14,8 @@ use uuid::Uuid;
 
 pub fn record() -> Result<()> {
     let (Ok(name), Ok(instance)) = (
-        env::var("KANTATUNI_SESSION"),
-        env::var("KANTATUNI_INSTANCE"),
+        env::var("KANTUTANI_SESSION"),
+        env::var("KANTUTANI_INSTANCE"),
     ) else {
         return Ok(());
     }; // an unrelated agy in a workspace with hooks installed

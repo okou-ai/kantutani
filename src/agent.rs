@@ -69,7 +69,7 @@ fn hook_command() -> Result<String> {
 
 pub fn agy_config() -> Result<Value> {
     let handler = json!([{"type":"command","command":hook_command()?,"timeout":5}]);
-    Ok(json!({"kantatuni":{"SessionStart":handler,"PreInvocation":handler,"Stop":handler}}))
+    Ok(json!({"kantutani":{"SessionStart":handler,"PreInvocation":handler,"Stop":handler}}))
 }
 
 pub fn launch_params(s: &Session, resume: bool) -> Result<Value> {
@@ -126,14 +126,14 @@ pub fn launch_params(s: &Session, resume: bool) -> Result<Value> {
         }
     }
     let mut vars = json!({
-        "KANTATUNI_HOME":crate::store::home()?,
-        "KANTATUNI_SESSION":s.name, "KANTATUNI_INSTANCE":s.instance,
+        "KANTUTANI_HOME":crate::store::home()?,
+        "KANTUTANI_SESSION":s.name, "KANTUTANI_INSTANCE":s.instance,
         "PATH":env::var("PATH")?,
     });
     for key in &l.env {
         ensure!(
             !key.starts_with("HC_")
-                && !key.starts_with("KANTATUNI_")
+                && !key.starts_with("KANTUTANI_")
                 && !key.is_empty()
                 && key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'),
             "invalid or reserved environment variable {key}"
@@ -144,5 +144,5 @@ pub fn launch_params(s: &Session, resume: bool) -> Result<Value> {
     }
     Ok(json!({"name":s.name,"cwd":l.cwd,"argv":args,"env":vars,
         "no_parent":true,"no_notify":true,"wait":false,"keep":false,
-        "labels":{"kantatuni":s.instance, "agent":l.agent}}))
+        "labels":{"kantutani":s.instance, "agent":l.agent}}))
 }

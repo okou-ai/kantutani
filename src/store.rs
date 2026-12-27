@@ -131,7 +131,7 @@ impl Snapshot<'_> {
 }
 
 pub fn home() -> Result<PathBuf> {
-    let dir = if let Some(home) = env::var_os("KANTATUNI_HOME") {
+    let dir = if let Some(home) = env::var_os("KANTUTANI_HOME") {
         PathBuf::from(home)
     } else {
         let base = match env::var_os("XDG_STATE_HOME") {
@@ -140,7 +140,7 @@ pub fn home() -> Result<PathBuf> {
                 PathBuf::from(env::var_os("HOME").context("HOME is missing")?).join(".local/state")
             }
         };
-        base.join("kantatuni")
+        base.join("kantutani")
     };
     ensure!(dir.is_absolute(), "use an absolute state directory");
     private_dir(&dir)?;

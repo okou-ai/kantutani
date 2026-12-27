@@ -53,9 +53,9 @@ jobs:
       - name: Compile binary
         run: |
           cargo build --locked --release --target "$TARGET"
-          cp "target/$TARGET/release/kantatuni" kantatuni
-          file kantatuni
-          if [[ "$TARGET" == *musl ]] && readelf -l kantatuni | grep INTERP; then
+          cp "target/$TARGET/release/kantutani" kantutani
+          file kantutani
+          if [[ "$TARGET" == *musl ]] && readelf -l kantutani | grep INTERP; then
             echo "Unexpected dynamic linker"
             exit 1
           fi
@@ -69,14 +69,14 @@ jobs:
           echo "$DIGEST  $dir/core.tar.gz" | shasum -a 256 -c -
           tar -C "$dir" -xzf "$dir/core.tar.gz" herdr-core
           ln -s "$dir/herdr-core" "$dir/hc"
-          PATH="$dir:$PATH" python3 tests/smoke.py ./kantatuni
+          PATH="$dir:$PATH" python3 tests/smoke.py ./kantutani
       - name: Package
         run: |
-          tar -czf "kantatuni-$PLATFORM.tar.gz" kantatuni LICENSE README.md
-          shasum -a 256 "kantatuni-$PLATFORM.tar.gz" > SHA256SUMS
+          tar -czf "kantutani-$PLATFORM.tar.gz" kantutani LICENSE README.md
+          shasum -a 256 "kantutani-$PLATFORM.tar.gz" > SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: kantatuni-${{ matrix.platform }}
+          name: kantutani-${{ matrix.platform }}
           path: |
-            kantatuni-*.tar.gz
+            kantutani-*.tar.gz
             SHA256SUMS

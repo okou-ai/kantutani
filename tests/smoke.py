@@ -96,7 +96,7 @@ def test():
     r = run("prompt","review","slow","--no-wait")
     hc("server","restart")
     assert run("wait","review","--request-id",r["request_id"])["answer"] == "answer slow"
-    hc("label","review","kantatuni=other")
+    hc("label","review","kantutani=other")
     assert "identity mismatch" in run("stop","review",code=1)["error"]
     assert "identity mismatch" in run("prompt","review","bad",code=1)["error"]
     print("PASS")
@@ -105,7 +105,7 @@ def test():
 with tempfile.TemporaryDirectory(prefix="kt-",dir="/tmp") as home:
     env = dict(HOME=home, HC_SESSION="test", PATH=os.environ["PATH"],
                XDG_RUNTIME_DIR=home, XDG_CONFIG_HOME=home, XDG_STATE_HOME=home,
-               SHELL="/bin/sh", LANG="C.UTF-8", KANTATUNI_HC=HC)
+               SHELL="/bin/sh", LANG="C.UTF-8", KANTUTANI_HC=HC)
     try:
         test()
     finally:

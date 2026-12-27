@@ -1,6 +1,6 @@
-# kantatuni
+# kantutani
 
-A small Rust CLI for driving Codex, Claude Code and Antigravity in persistent native terminals. Humans and automated clients share the same process, working directory and conversation. [Herdr Core](https://github.com/herdrdev/herdr-core) owns the PTYs, screen, scrollback and OSC 7501 status. Each invocation of `kantatuni` uses JSON-RPC over `hc connect` and exits. No additional daemon, TCP listener, ACP adapter or HTTP service is required.
+A small Rust CLI for driving Codex, Claude Code and Antigravity in persistent native terminals. Humans and automated clients share the same process, working directory and conversation. [Herdr Core](https://github.com/herdrdev/herdr-core) owns the PTYs, screen, scrollback and OSC 7501 status. Each invocation of `kantutani` uses JSON-RPC over `hc connect` and exits. No additional daemon, TCP listener, ACP adapter or HTTP service is required.
 
 ## Get started
 
@@ -9,33 +9,33 @@ Install [Herdr Core](https://github.com/herdrdev/herdr-core#install) and an agen
 ```sh
 hc --version
 cargo install --locked --path .
-kantatuni agents
-kantatuni start codex --name review --cwd .
-kantatuni attach review
+kantutani agents
+kantutani start codex --name review --cwd .
+kantutani attach review
 ```
 
 Check the native login, workspace trust and hook review screens. Inspect the hooks before trusting them. Press **Ctrl+\\** to detach when ready. The agent stays alive.
 
 ```sh
-kantatuni prompt review "Explain the tests for this project"
-kantatuni status review
-kantatuni read review --lines 0
-kantatuni attach review --observe
+kantutani prompt review "Explain the tests for this project"
+kantutani status review
+kantutani read review --lines 0
+kantutani attach review --observe
 ```
 
 The `prompt` command returns one JSON object, including the local request UUID, vendor turn ID when available, phase and final text. `read` returns terminal text, which may include other turns, UI and sensitive data.
 
 ```sh
-kantatuni start claude --name docs --model sonnet
-kantatuni prompt docs "Summarize the README" --no-wait
-kantatuni wait docs --timeout 300
-kantatuni list
-kantatuni cancel docs       # only while working
-kantatuni stop docs         # end this terminal
-kantatuni resume docs       # reopen the exact saved vendor session
+kantutani start claude --name docs --model sonnet
+kantutani prompt docs "Summarize the README" --no-wait
+kantutani wait docs --timeout 300
+kantutani list
+kantutani cancel docs       # only while working
+kantutani stop docs         # end this terminal
+kantutani resume docs       # reopen the exact saved vendor session
 ```
 
-To send a multiline task or keep it out of the process arguments, pipe text to `kantatuni prompt review -`. Use the interactive TUI for slash commands, file pickers, approvals and mid-turn steering.
+To send a multiline task or keep it out of the process arguments, pipe text to `kantutani prompt review -`. Use the interactive TUI for slash commands, file pickers, approvals and mid-turn steering.
 
 ## Native integrations
 
@@ -45,12 +45,12 @@ To send a multiline task or keep it out of the process arguments, pipe text to `
 | Claude Code (`cc`) | Supplies an explicit session UUID and inline `--settings` hooks. Matches `prompt_id`, captures Stop text and handles StopFailure. |
 | Antigravity (`agy`) | Uses `--no-server` and native hooks configured below. Correlates the top-level conversation and last input. A fully idle NO_TOOL_CALL Stop reports the transcript path and a null answer. The hook has no per-turn ID or final text field. |
 
-For Antigravity, run `kantatuni agy-hooks` and merge the printed entry into the workspace's `.agents/hooks.json` or `~/.gemini/config/hooks.json` before launch. Preserve other entries. Verify the loaded commands with `/hooks`. No config files are edited for you. Without hooks, a submitted task can execute but completion cannot be confirmed.
+For Antigravity, run `kantutani agy-hooks` and merge the printed entry into the workspace's `.agents/hooks.json` or `~/.gemini/config/hooks.json` before launch. Preserve other entries. Verify the loaded commands with `/hooks`. No config files are edited for you. Without hooks, a submitted task can execute but completion cannot be confirmed.
 
 ```sh
-kantatuni agy-hooks
-kantatuni start agy --name search
-kantatuni attach search
+kantutani agy-hooks
+kantutani start agy --name search
+kantutani attach search
 ```
 
 The native CLIs retain their own permissions and authentication. Use `start --bin /absolute/path` for nonstandard installations and repeat `--env VARIABLE_NAME` to forward selected environment values into the terminal. Re-provide these variables when resuming. Keep secrets out of CLI arguments. Core and the vendor can retain their own environment and logs.
@@ -67,7 +67,7 @@ The native CLIs retain their own permissions and authentication. Use `start --bi
 
 ## State and trust
 
-State lives in `$KANTATUNI_HOME`, defaulting to `$XDG_STATE_HOME/kantatuni` or `~/.local/state/kantatuni`. Use an absolute private directory (0700). Snapshots and archived replies (0600) include plaintext answers, prompt hashes, session IDs and launch settings. They persist after stop. Set `KANTATUNI_HC` to choose the Core executable. Keep `HC_SESSION` and `HC_SOCKET` consistent. The CLI verifies the Core identity, instance label, address binding and executable before sending input.
+State lives in `$KANTUTANI_HOME`, defaulting to `$XDG_STATE_HOME/kantutani` or `~/.local/state/kantutani`. Use an absolute private directory (0700). Snapshots and archived replies (0600) include plaintext answers, prompt hashes, session IDs and launch settings. They persist after stop. Set `KANTUTANI_HC` to choose the Core executable. Keep `HC_SESSION` and `HC_SOCKET` consistent. The CLI verifies the Core identity, instance label, address binding and executable before sending input.
 
 Use this only with trusted local processes. Any client with Core socket access can run commands with your account. Hooks and OSC data are coordination signals, not authentication. [Core security model](https://github.com/herdrdev/herdr-core/blob/v0.1.23/docs/security.md).
 
@@ -78,7 +78,7 @@ cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --all-targets
 cargo build --locked
-python3 tests/smoke.py target/debug/kantatuni
+python3 tests/smoke.py target/debug/kantutani
 ```
 
 The smoke suite runs a simulated native TUI in a real Core with a temporary HOME, isolated Core state and no model credentials. It covers concurrency, duplicate suppression, interactive and read-only viewers, permission waits, interruption, missing hooks, error handling, native resume, Core restart and terminal identity mismatch. CI packages the binary and checksum for Linux and macOS on x86_64 and arm64. Install Core separately.

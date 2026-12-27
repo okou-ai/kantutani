@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 pub fn owned(s: &Session, t: &Value) -> Result<()> {
     ensure!(
-        t["labels"]["kantatuni"] == s.instance.to_string()
+        t["labels"]["kantutani"] == s.instance.to_string()
             && t["name"] == s.name
             && t["argv"][0] == s.launch.binary
             && t["keep"] == false,
@@ -115,7 +115,7 @@ pub fn recover(core: &mut Core, store: &Store) -> Result<Value> {
     };
     let rows = core.call(
         "terminal.list",
-        json!({"all":true,"labels":{"kantatuni":instance}}),
+        json!({"all":true,"labels":{"kantutani":instance}}),
     )?;
     let terms = rows["terminals"].as_array().context("invalid list")?;
     ensure!(
@@ -146,7 +146,7 @@ pub fn resume(core: &mut Core, store: &Store) -> Result<Value> {
     } else {
         let rows = core.call(
             "terminal.list",
-            json!({"all":true,"labels":{"kantatuni":s.instance}}),
+            json!({"all":true,"labels":{"kantutani":s.instance}}),
         )?;
         ensure!(
             rows["terminals"].as_array().is_some_and(Vec::is_empty),
