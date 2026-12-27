@@ -3,6 +3,7 @@ use serde_json::json;
 use store::{Phase, Session, Turn};
 
 fn session(agent: Agent) -> Session {
+    let instance = Uuid::new_v4();
     Session {
         name: "review".into(),
         launch: Launch {
@@ -13,12 +14,12 @@ fn session(agent: Agent) -> Session {
             env: vec![],
         },
         core_id: "core".into(),
-        instance: Uuid::new_v4(),
+        instance,
         address: Some("t7".into()),
         native_id: Some("s1".into()),
         bound: true,
         conflict: false,
-        turn: Some(Turn::new(Uuid::new_v4(), "hello", 3)),
+        turn: Some(Turn::new(Uuid::new_v4(), "hello", instance, 3)),
     }
 }
 fn event(name: &str, turn: &str) -> Value {
@@ -26,7 +27,11 @@ fn event(name: &str, turn: &str) -> Value {
         "prompt":"hello","last_assistant_message":"answer"})
 }
 fn terminal(state: &str, turn: u64) -> Value {
-    json!({"turn":turn,"status":{"state":state,"app":"codex"},"state":"live"})
+    agent_terminal(Agent::Codex, state, turn)
+}
+
+fn agent_terminal(agent: Agent, state: &str, turn: u64) -> Value {
+    json!({"turn":turn,"status":{"state":state,"app":agent.app()},"state":"live"})
 }
 
 #[test]
@@ -67,6 +72,45 @@ fn claude_matches_prompt_id_and_drops_error_text() {
     stop["turn_id"] = json!("not-used");
     stop["error"] = json!("authentication_failed");
     hooks::apply(&mut s, &stop).unwrap();
+    let t = s.turn.unwrap();
+    assert_eq!(t.phase, Phase::Failed);
+    assert!(t.answer.is_none());
+}
+
+#[test]
+fn only_a_bound_claude_failure_on_this_terminal_allows_error_recovery() {
+    for agent in [Agent::Claude, Agent::Codex, Agent::Antigravity] {
+        let mut s = session(agent);
+        let error = agent_terminal(agent, "error", 4);
+        let t = s.turn.as_mut().unwrap();
+        t.fail(Phase::Failed, "not submitted");
+        assert!(turn::ready(&s, &error).is_err());
+        s.turn.as_mut().unwrap().native_turn = Some("first".into());
+        assert_eq!(turn::ready(&s, &error).is_ok(), agent == Agent::Claude);
+        assert!(turn::ready(&s, &agent_terminal(agent, "blocked", 4)).is_err());
+        s.bound = false;
+        assert!(turn::ready(&s, &error).is_err());
+        s.bound = true;
+        s.instance = Uuid::new_v4();
+        assert!(turn::ready(&s, &error).is_err());
+    }
+}
+
+#[test]
+fn a_stale_error_does_not_fail_a_follow_up_even_after_reloading() {
+    let mut s = session(Agent::Claude);
+    s.turn.as_mut().unwrap().from_error = true;
+    let mut s: Session = serde_json::from_value(serde_json::to_value(s).unwrap()).unwrap();
+    let stale = agent_terminal(Agent::Claude, "error", 3);
+    assert!(!turn::reconcile(&mut s, &stale));
+    hooks::apply(&mut s, &event("UserPromptSubmit", "second")).unwrap();
+    assert!(!turn::reconcile(&mut s, &stale));
+    hooks::apply(&mut s, &event("Stop", "second")).unwrap();
+    assert!(!turn::reconcile(&mut s, &stale));
+    assert!(turn::reconcile(
+        &mut s,
+        &agent_terminal(Agent::Claude, "error", 4)
+    ));
     let t = s.turn.unwrap();
     assert_eq!(t.phase, Phase::Failed);
     assert!(t.answer.is_none());
@@ -114,6 +158,35 @@ fn agy_requires_top_level_input_and_fully_idle_stop() {
     assert_eq!(t.phase, Phase::Stopping);
     assert!(t.answer.is_none());
     assert_eq!(t.transcript.as_deref(), Some("/test/transcript.jsonl"));
+}
+
+#[test]
+fn agy_interrupt_requires_the_same_request_and_a_new_idle_transition() {
+    let mut s = session(Agent::Antigravity);
+    let id = s.turn.as_ref().unwrap().request_id;
+    let submit =
+        json!({"conversationId":"s1","lastUserInput":"hello","hookEventName":"PreInvocation"});
+    hooks::apply(&mut s, &submit).unwrap();
+    // Turn 4 already advanced past the submission baseline (3) for a permission prompt.
+    let before = agent_terminal(Agent::Antigravity, "working", 4);
+    let idle = agent_terminal(Agent::Antigravity, "idle", 5);
+    assert!(!turn::reconcile(&mut s, &idle));
+    assert!(!turn::agy_interrupted(
+        &mut s,
+        Uuid::new_v4(),
+        &before,
+        &idle
+    ));
+    for after in [
+        agent_terminal(Agent::Antigravity, "idle", 4),
+        agent_terminal(Agent::Antigravity, "done", 5),
+        terminal("idle", 5),
+    ] {
+        assert!(!turn::agy_interrupted(&mut s, id, &before, &after));
+    }
+    assert!(turn::agy_interrupted(&mut s, id, &before, &idle));
+    hooks::apply(&mut s, &submit).unwrap();
+    assert_eq!(s.turn.unwrap().phase, Phase::Failed);
 }
 
 #[test]

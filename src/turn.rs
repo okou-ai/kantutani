@@ -49,13 +49,39 @@ pub fn reconcile(s: &mut Session, term: &Value) -> bool {
         );
     } else if term["status"].is_object() && term["status"]["app"] != expected {
         t.fail(Phase::Uncertain, "OSC application changed");
-    } else if state == "error" {
+    } else if state == "error" && (!t.from_error || changed) {
+        // Claude keeps the previous error visible until it starts work. A
+        // matching StopFailure can still fail the new request at any time.
         t.fail(Phase::Failed, "agent reported an error");
     } else if t.phase == Phase::Stopping && changed && (state == "idle" || state == "done") {
         t.phase = Phase::Completed;
     } else {
         return false;
     }
+    true
+}
+
+/// agy can omit Stop on Esc. Only an explicit interrupt of this request can
+/// substitute for the hook, and only for failure. Core counts blocked as a
+/// turn boundary too, so compare with the working snapshot taken at cancel.
+pub fn agy_interrupted(s: &mut Session, id: Uuid, before: &Value, after: &Value) -> bool {
+    let Some(turn) = before["turn"].as_u64() else {
+        return false;
+    };
+    if after["state"] != "live"
+        || after["status"]["app"] != Agent::Antigravity.app()
+        || after["status"]["state"] != "idle"
+        || after["turn"].as_u64().is_none_or(|n| n <= turn)
+    {
+        return false;
+    }
+    let Some(t) = s
+        .pending()
+        .filter(|t| t.request_id == id && t.phase == Phase::Running)
+    else {
+        return false;
+    };
+    t.fail(Phase::Failed, "interrupted");
     true
 }
 
@@ -87,7 +113,19 @@ pub fn wait(core: &mut Core, store: &Store, id: Uuid, deadline: Instant) -> Resu
     }
 }
 
-fn ready(s: &Session, t: &Value) -> Result<bool> {
+fn can_follow_claude_error(s: &Session) -> bool {
+    // A failed send or a failure from a previous PTY says nothing about
+    // whether this Claude prompt is ready for input.
+    s.agent() == Agent::Claude
+        && s.bound
+        && s.turn.as_ref().is_some_and(|prev| {
+            prev.phase == Phase::Failed
+                && prev.instance == Some(s.instance)
+                && prev.native_turn.is_some()
+        })
+}
+
+pub(super) fn ready(s: &Session, t: &Value) -> Result<bool> {
     ensure!(!s.conflict, "vendor session changed. Inspect the terminal");
     ensure!(t["state"] == "live", "terminal has ended. Use resume");
     if t["status"].is_null() {
@@ -99,6 +137,7 @@ fn ready(s: &Session, t: &Value) -> Result<bool> {
     );
     match t["status"]["state"].as_str() {
         Some("idle" | "done") => Ok(s.bound || s.agent() != Agent::Claude),
+        Some("error") if can_follow_claude_error(s) => Ok(true),
         Some("working") => Ok(false),
         Some("blocked") => bail!("blocked ({}). Use attach {}", t["status"]["kind"], s.name),
         _ => bail!("agent is not ready: {}", t["status"]),
@@ -167,11 +206,13 @@ pub fn prompt(
                 let addr = snap.data.address()?.to_owned();
                 let turn = term["turn"].as_u64().context("missing terminal turn")?;
                 snap.archive()?;
-                snap.data.turn = Some(Turn::new(id, text, turn));
+                let mut request = Turn::new(id, text, snap.data.instance, turn);
+                request.from_error = term["status"]["state"] == "error";
+                snap.data.turn = Some(request);
                 snap.save()?;
                 drop(snap);
                 let mut params = json!({"terminal":addr,"text":text,"force":false,"wait":false});
-                // Core 0.1.23 has no 'if done'. Keep the human draft gate enabled.
+                // Core 0.1.23 has no 'if done' or 'if error'. Keep the draft gate enabled.
                 if term["status"]["state"] == "idle" {
                     params["if"] = json!("idle");
                 }
