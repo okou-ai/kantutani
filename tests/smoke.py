@@ -1,0 +1,112 @@
+"""Black-box tests on real hc with an isolated HOME and HC_SESSION."""
+import concurrent.futures
+import json
+import os
+from pathlib import Path
+import pty
+import select
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+
+BIN = str(Path(sys.argv[1]).resolve())
+HC = shutil.which("hc")
+AGENT = str(Path(__file__).with_name("agent.py").resolve())
+assert HC
+
+
+def run(*args, code=0):
+    p = subprocess.run([BIN, *args], capture_output=True, text=True, env=env, timeout=20)
+    assert p.returncode == code, (args, p.returncode, p.stdout, p.stderr)
+    return json.loads(p.stdout or p.stderr)
+
+
+def hc(*args):
+    subprocess.run([HC, *args], env=env, check=True, timeout=15, stdout=subprocess.DEVNULL)
+
+
+def view(observe):
+    leader, managed = pty.openpty()
+    args = [BIN, "attach", "review"] + (["--observe"] if observe else [])
+    with subprocess.Popen(args, stdin=managed, stdout=managed, stderr=managed, env=env) as p:
+        os.close(managed)
+        try:
+            buf = b""
+            deadline = time.monotonic() + 6
+            while b"session " not in buf:
+                assert time.monotonic() < deadline, buf[-300:]
+                if select.select([leader], [], [], .25)[0]:
+                    buf += os.read(leader, 8192)
+            if observe:
+                assert run("prompt","review","watching")["answer"] == "answer watching"
+            else:
+                assert "input busy" in run("prompt","review","other",code=1)["error"]
+                os.write(leader, b"manual\r")
+                while b"received manual" not in buf:
+                    assert time.monotonic() < deadline, buf[-300:]
+                    if select.select([leader], [], [], .25)[0]:
+                        buf += os.read(leader, 8192)
+            os.write(leader, b"\x1c")  # Ctrl+backslash
+            assert p.wait(timeout=5) == 0
+        finally:
+            os.close(leader)
+            if p.poll() is None:
+                p.kill()
+
+
+def test():
+    run("start", "claude", "--name", "review", "--bin", AGENT)
+    info = run("recover", "review")
+    assert run("ls")[0]["address"] == info["address"]
+    run("resume", "review", code=1)
+    run("prompt", "review", "/quit", code=1)
+    print("Concurrent writers, replay, request ID conflict")
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        answers = list(pool.map(lambda q:run("prompt","review",q), ["a","b","c","d"]))
+    assert [a["answer"] for a in answers] == ["answer "+c for c in "abcd"], answers
+    assert len({a["native_turn"] for a in answers}) == 4
+    rid = answers[0]["request_id"]
+    assert run("prompt", "review", "a", "--request-id", rid) == answers[0]
+    assert run("wait","review","--request-id",rid) == answers[0]
+    run("prompt", "review", "changed", "--request-id", rid, code=1)
+    assert run("read", "review")["text"].count("received a") == 1
+    print("Interactive attach, detach and read-only viewer")
+    view(False)
+    view(True)
+    print("Blocked, cancel, uncertain, error")
+    r = run("prompt","review","block",code=2)
+    assert r["phase"] == "blocked"
+    run("prompt","review","unrelated",code=1)
+    hc("keys","review","y")
+    assert run("wait","review")["answer"] == "answer block"
+    run("prompt","review","cancel","--no-wait")
+    run("cancel","review")
+    assert run("wait","review",code=1)["reason"] == "interrupted"
+    r = run("prompt","review","silent","--timeout","2",code=2)
+    assert r["phase"] == "timeout"
+    run("abandon","review",str(uuid.uuid4()),code=1)
+    run("abandon","review",r["request_id"])
+    assert run("prompt","review","error",code=1)["phase"] == "failed"
+    run("stop","review")
+    assert run("resume","review")["native_id"] == info["native_id"]
+    print("Core restart, detached work and identity checks")
+    r = run("prompt","review","slow","--no-wait")
+    hc("server","restart")
+    assert run("wait","review","--request-id",r["request_id"])["answer"] == "answer slow"
+    hc("label","review","kantatuni=other")
+    assert "identity mismatch" in run("stop","review",code=1)["error"]
+    assert "identity mismatch" in run("prompt","review","bad",code=1)["error"]
+    print("PASS")
+
+
+with tempfile.TemporaryDirectory(prefix="kt-",dir="/tmp") as home:
+    env = dict(HOME=home, HC_SESSION="test", PATH=os.environ["PATH"],
+               XDG_RUNTIME_DIR=home, XDG_CONFIG_HOME=home, XDG_STATE_HOME=home,
+               SHELL="/bin/sh", LANG="C.UTF-8", KANTATUNI_HC=HC)
+    try:
+        test()
+    finally:
+        hc("server", "stop")

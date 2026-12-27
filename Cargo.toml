@@ -1,0 +1,21 @@
+[package]
+name = "kantatuni"
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.89"
+description = "Drive native coding agents in persistent Herdr Core terminals"
+license = "MIT"
+publish = false
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4", "serde"] }
+sha2 = "0.10"
+tempfile = "3"
+
+[profile.release]
+lto = "thin"
+strip = true

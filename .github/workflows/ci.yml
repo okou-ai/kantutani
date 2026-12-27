@@ -1,0 +1,82 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+            platform: linux-x86_64
+            sha: c2779a183d8dae5183e08a3492b7fcb24e95d5da26386428365a884a9c02066d
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            platform: linux-aarch64
+            sha: 7ea2d4a3ed1d5b8b93331f72666aabf6e219dc73c1791a84ab4ff4a6ef93483d
+          - os: macos-15
+            target: aarch64-apple-darwin
+            platform: macos-aarch64
+            sha: 42627cb9328d181b80aaa82f64e4f404fd7df12f9f8c723269d7208d5ea76d09
+          - os: macos-15
+            target: x86_64-apple-darwin
+            platform: macos-x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      TARGET: ${{ matrix.target }}
+      PLATFORM: ${{ matrix.platform }}
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Set up Rust
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add "$TARGET"
+          rustup component add rustfmt clippy
+      - name: Test
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked --all-targets
+      - name: Compile binary
+        run: |
+          cargo build --locked --release --target "$TARGET"
+          cp "target/$TARGET/release/kantatuni" kantatuni
+          file kantatuni
+          if [[ "$TARGET" == *musl ]] && readelf -l kantatuni | grep INTERP; then
+            echo "Unexpected dynamic linker"
+            exit 1
+          fi
+      - name: Exercise a live Core with a simulated agent
+        if: matrix.sha != ''
+        env:
+          DIGEST: ${{ matrix.sha }}
+        run: |
+          dir=$(mktemp -d)
+          curl -fsSL "https://releases.herdr.dev/core/0.1.23/herdr-core-$PLATFORM.tar.gz" -o "$dir/core.tar.gz"
+          echo "$DIGEST  $dir/core.tar.gz" | shasum -a 256 -c -
+          tar -C "$dir" -xzf "$dir/core.tar.gz" herdr-core
+          ln -s "$dir/herdr-core" "$dir/hc"
+          PATH="$dir:$PATH" python3 tests/smoke.py ./kantatuni
+      - name: Package
+        run: |
+          tar -czf "kantatuni-$PLATFORM.tar.gz" kantatuni LICENSE README.md
+          shasum -a 256 "kantatuni-$PLATFORM.tar.gz" > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: kantatuni-${{ matrix.platform }}
+          path: |
+            kantatuni-*.tar.gz
+            SHA256SUMS
