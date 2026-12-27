@@ -37,7 +37,11 @@ pub enum Phase {
 pub struct Turn {
     pub request_id: Uuid,
     pub fingerprint: String,
+    // Earlier snapshots did not record the terminal instance.
+    pub instance: Option<Uuid>,
     pub baseline: u64,
+    #[serde(default)]
+    pub from_error: bool,
     pub phase: Phase,
     pub native_turn: Option<String>,
     pub answer: Option<String>,
@@ -46,11 +50,13 @@ pub struct Turn {
 }
 
 impl Turn {
-    pub fn new(request_id: Uuid, text: &str, baseline: u64) -> Self {
+    pub fn new(request_id: Uuid, text: &str, instance: Uuid, baseline: u64) -> Self {
         Self {
             request_id,
             fingerprint: digest(text),
+            instance: Some(instance),
             baseline,
+            from_error: false,
             phase: Phase::Sending,
             native_turn: None,
             answer: None,

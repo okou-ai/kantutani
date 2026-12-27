@@ -57,6 +57,36 @@ def view(observe):
                 p.kill()
 
 
+def interrupt_agy(text):
+    rid = run("prompt", "search", text, "--no-wait")["request_id"]
+    deadline = time.monotonic() + 5
+    while run("status", "search")["status"]["state"] != "working":
+        assert time.monotonic() < deadline
+    assert run("cancel", "search")["outcome"] == "stopped"
+    return rid
+
+
+def agy_cancel():
+    print("Antigravity cancellation without a Stop hook")
+    project = Path(env["HOME"]) / "agy-test"
+    (project / ".agents").mkdir(parents=True)
+    (project / ".agents/hooks.json").write_text(json.dumps(run("agy-hooks")))
+    run("start", "agy", "--name", "search", "--bin", AGENT, "--cwd", project)
+    rid = interrupt_agy("cancel")
+    result = run("wait", "search", "--request-id", rid, "--timeout", "2", code=1)
+    assert (result["phase"], result["reason"]) == ("failed", "interrupted")
+    assert run("prompt", "search", "next", "--timeout", "5")["phase"] == "completed"
+    assert run("prompt", "search", "cancel", "--request-id", rid, code=1) == result
+    print("Antigravity normal completion and permission prompt racing Esc")
+    interrupt_agy("finish-on-esc")
+    assert run("wait", "search", "--timeout", "5")["phase"] == "completed"
+    interrupt_agy("block-on-esc")
+    assert run("wait", "search", "--timeout", "5", code=2)["phase"] == "blocked"
+    hc("keys", "search", "y")
+    assert run("wait", "search", "--timeout", "5")["phase"] == "completed"
+    run("stop", "search")
+
+
 def test():
     run("start", "claude", "--name", "review", "--bin", AGENT)
     info = run("recover", "review")
@@ -89,7 +119,14 @@ def test():
     assert r["phase"] == "timeout"
     run("abandon","review",str(uuid.uuid4()),code=1)
     run("abandon","review",r["request_id"])
-    assert run("prompt","review","error",code=1)["phase"] == "failed"
+    print("Claude consecutive errors and recovery on the same terminal")
+    first = run("prompt", "review", "error", code=1)
+    assert first["phase"] == "failed"
+    second = run("prompt", "review", "failure", code=1)
+    assert second["reason"] == "mock failure"
+    assert run("prompt", "review", "recovered")["answer"] == "answer recovered"
+    assert run("wait", "review", "--request-id", first["request_id"], code=1) == first
+    assert run("prompt", "review", "failure", "--request-id", second["request_id"], code=1) == second
     run("stop","review")
     assert run("resume","review")["native_id"] == info["native_id"]
     print("Core restart, detached work and identity checks")
@@ -99,6 +136,7 @@ def test():
     hc("label","review","kantutani=other")
     assert "identity mismatch" in run("stop","review",code=1)["error"]
     assert "identity mismatch" in run("prompt","review","bad",code=1)["error"]
+    agy_cancel()
     print("PASS")
 
 

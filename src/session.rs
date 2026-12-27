@@ -190,9 +190,9 @@ pub fn action(core: &mut Core, store: &Store, op: Action) -> Result<Option<Value
             .map(Some);
     }
     ensure!(t["state"] == "live", "terminal has ended. Use resume");
-    drop(snap);
     let result = match op {
         Action::Attach(observe, history) => {
+            drop(snap);
             let mut cmd: Command = hc();
             cmd.arg("attach")
                 .arg(&address)
@@ -207,12 +207,29 @@ pub fn action(core: &mut Core, store: &Store, op: Action) -> Result<Option<Value
         }
         Action::Cancel => {
             ensure!(t["status"]["state"] == "working", "agent is not working");
-            core.call(
+            let request = snap.data.pending().map(|r| r.request_id);
+            let agy = snap.data.agent() == Agent::Antigravity
+                && t["status"]["app"] == Agent::Antigravity.app();
+            // Keep the input lease but let hooks and waiters update the request.
+            drop(snap);
+            let out = core.call(
                 "terminal.interrupt",
                 json!({"terminal":address,"timeout":3.0}),
-            )?
+            )?;
+            if agy
+                && out["outcome"] == "stopped"
+                && let Some(id) = request
+            {
+                let mut snap = store.load()?;
+                let after = terminal(core, &snap.data)?;
+                if crate::turn::agy_interrupted(&mut snap.data, id, &t, &after) {
+                    snap.save()?;
+                }
+            }
+            out
         }
         Action::Stop => {
+            drop(snap);
             let out = core.call("terminal.kill", json!({"terminal":address}))?;
             let mut snap = store.load()?;
             if let Some(r) = snap.data.pending() {
