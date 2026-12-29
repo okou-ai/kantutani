@@ -30,6 +30,9 @@ struct Cli {
 #[derive(Args)]
 struct Start {
     agent: Agent,
+    /// Use the native TUI without kantutani hooks or managed prompts.
+    #[arg(long)]
+    interactive: bool,
     #[arg(long, short)]
     name: String,
     #[arg(long, default_value = ".")]
@@ -107,8 +110,13 @@ enum Cmd {
     Cancel { name: String },
     /// Terminate the managed PTY. The local session record remains.
     Stop { name: String },
-    /// Reopen a finished session using its recorded vendor ID.
-    Resume { name: String },
+    /// Reopen a finished session. Interactive Codex can also show its picker.
+    Resume {
+        name: String,
+        /// Switch this session to interactive mode on relaunch.
+        #[arg(long)]
+        interactive: bool,
+    },
     /// Recover the PTY binding after a lost start reply, without relaunching.
     Recover { name: String },
     /// Release an unresolved request after manual inspection. Never sends input.
@@ -150,6 +158,7 @@ fn run(cmd: Cmd) -> Result<Outcome> {
             let binary = agent::binary(s.bin.as_deref().unwrap_or(s.agent.command()))?;
             let launch = Launch {
                 agent: s.agent,
+                interactive: s.interactive,
                 cwd,
                 binary,
                 model: s.model,
@@ -167,8 +176,12 @@ fn run(cmd: Cmd) -> Result<Outcome> {
         Cmd::Read { name, lines } => (name, Action::Read(lines)),
         Cmd::Cancel { name } => (name, Action::Cancel),
         Cmd::Stop { name } => (name, Action::Stop),
-        Cmd::Resume { name } => {
-            return Ok(ok(session::resume(&mut core, &Store::open(&name, false)?)?));
+        Cmd::Resume { name, interactive } => {
+            return Ok(ok(session::resume(
+                &mut core,
+                &Store::open(&name, false)?,
+                interactive,
+            )?));
         }
         Cmd::Recover { name } => {
             return Ok(ok(session::recover(

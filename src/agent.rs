@@ -36,6 +36,8 @@ impl Agent {
 #[derive(Serialize, Deserialize, Debug)]
 pub struct Launch {
     pub agent: Agent,
+    #[serde(default)]
+    pub interactive: bool,
     pub cwd: PathBuf,
     pub binary: String,
     pub model: Option<String>,
@@ -72,37 +74,19 @@ pub fn agy_config() -> Result<Value> {
     Ok(json!({"kantutani":{"SessionStart":handler,"PreInvocation":handler,"Stop":handler}}))
 }
 
-pub fn launch_params(s: &Session, resume: bool) -> Result<Value> {
-    let l = &s.launch;
-    let mut args = vec![l.binary.clone()];
-    let handler = hook_command()?;
-    if let Some(model) = &l.model {
-        ensure!(
-            !model.is_empty() && !model.starts_with('-'),
-            "invalid model"
-        );
-        args.extend(["--model".into(), model.clone()]);
-    }
-    let id = s.native_id.as_deref();
-    if resume {
-        ensure!(id.is_some(), "no vendor session ID recorded");
-    }
-    match l.agent {
+fn add_hooks(agent: Agent, args: &mut Vec<String>) -> Result<()> {
+    match agent {
         Agent::Codex => {
-            // Keep the hooks in the same process environment as this PTY.
-            args.push("--no-daemon".into());
+            let quoted = serde_json::to_string(&hook_command()?)?;
             for event in ["SessionStart", "UserPromptSubmit", "Stop", "Interrupt"] {
-                let quoted = serde_json::to_string(&handler)?;
                 let setting = format!(
                     r#"hooks.{event}=[{{hooks=[{{type="command",command={quoted},timeout=3}}]}}]"#
                 );
                 args.extend(["-c".into(), setting]);
             }
-            if resume {
-                args.extend(["resume".into(), id.unwrap().into()]);
-            }
         }
         Agent::Claude => {
+            let handler = hook_command()?;
             let mut hooks = json!({});
             for event in [
                 "SessionStart",
@@ -115,21 +99,56 @@ pub fn launch_params(s: &Session, resume: bool) -> Result<Value> {
                     json!([{"hooks":[{"type":"command","command":handler,"timeout":5}]}]);
             }
             args.extend(["--settings".into(), json!({"hooks":hooks}).to_string()]);
+        }
+        Agent::Antigravity => {} // Configured by the user via agy-hooks.
+    }
+    Ok(())
+}
+
+pub fn launch_params(s: &Session, resume: bool) -> Result<Value> {
+    let l = &s.launch;
+    let mut args = vec![l.binary.clone()];
+    if let Some(model) = &l.model {
+        ensure!(
+            !model.is_empty() && !model.starts_with('-'),
+            "invalid model"
+        );
+        args.extend(["--model".into(), model.clone()]);
+    }
+    let mut vars = json!({"PATH":env::var("PATH")?});
+    let id = s.native_id.as_deref();
+    if !l.interactive {
+        if resume {
+            ensure!(id.is_some(), "no vendor session ID recorded");
+        }
+        add_hooks(l.agent, &mut args)?;
+        vars["KANTUTANI_HOME"] = json!(crate::store::home()?);
+        vars["KANTUTANI_SESSION"] = json!(s.name);
+        vars["KANTUTANI_INSTANCE"] = json!(s.instance);
+    }
+    match l.agent {
+        Agent::Codex => {
+            args.push("--no-daemon".into());
+            if resume {
+                args.push("resume".into());
+                // With no ID, interactive Codex presents its native picker.
+                args.extend(id.map(String::from));
+            }
+        }
+        Agent::Claude => {
             args.push(if resume { "--resume" } else { "--session-id" }.into());
             args.push(id.context("missing Claude session ID")?.into());
         }
         Agent::Antigravity => {
             args.push("--no-server".into());
             if resume {
-                args.extend(["--conversation".into(), id.unwrap().into()]);
+                args.extend([
+                    "--conversation".into(),
+                    id.context("no vendor session ID recorded")?.into(),
+                ]);
             }
         }
     }
-    let mut vars = json!({
-        "KANTUTANI_HOME":crate::store::home()?,
-        "KANTUTANI_SESSION":s.name, "KANTUTANI_INSTANCE":s.instance,
-        "PATH":env::var("PATH")?,
-    });
     for key in &l.env {
         ensure!(
             !key.starts_with("HC_")

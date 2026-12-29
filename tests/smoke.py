@@ -87,6 +87,30 @@ def agy_cancel():
     run("stop", "search")
 
 
+def interactive_codex():
+    print("Interactive launch, native picker and migration of a saved Codex ID")
+    run("start", "codex", "--interactive", "--name", "native", "--bin", AGENT)
+    hc("wait", "native", "--timeout", "5")
+    assert "interactive --no-daemon END" in run("read", "native")["text"]
+    assert "interactive session" in run("prompt", "native", "bad", code=1)["error"]
+    assert run("status", "native")["request"] is None
+    run("stop", "native")
+    run("resume", "native")
+    hc("wait", "native", "--timeout", "5")
+    assert "interactive --no-daemon resume END" in run("read", "native")["text"]
+    run("stop", "native")
+
+    saved = str(uuid.uuid4())
+    run("start", "codex", "--name", "old", "--bin", AGENT, "--resume", saved)
+    hc("wait", "old", "--timeout", "5")
+    assert "managed" in run("read", "old")["text"]
+    run("stop", "old")
+    run("resume", "--interactive", "old")
+    hc("wait", "old", "--timeout", "5")
+    assert f"interactive --no-daemon resume {saved} END" in run("read", "old")["text"]
+    run("stop", "old")
+
+
 def test():
     run("start", "claude", "--name", "review", "--bin", AGENT)
     info = run("recover", "review")
@@ -137,6 +161,7 @@ def test():
     assert "identity mismatch" in run("stop","review",code=1)["error"]
     assert "identity mismatch" in run("prompt","review","bad",code=1)["error"]
     agy_cancel()
+    interactive_codex()
     print("PASS")
 
 
