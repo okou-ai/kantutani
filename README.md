@@ -4,12 +4,29 @@ A small Rust CLI for driving Codex, Claude Code and Antigravity in persistent na
 
 ## Get started
 
-Install [Herdr Core](https://github.com/herdrdev/herdr-core#install) and an agent CLI you already use. This version targets macOS and Linux and was tested with Core **0.1.23**, protocol generation 1. Use a stable path for the binary because hook commands reference it.
+Install [Herdr Core](https://github.com/herdrdev/herdr-core#install) and an agent CLI you already use. This version targets macOS and Linux and was tested with Core **0.1.23**, protocol generation 1.
 
 ```sh
 hc --version
 cargo install --locked --path .
 kantutani agents
+kantutani start codex --interactive --name work --cwd .
+kantutani attach work
+```
+
+Press **Ctrl+\\** to detach. The agent stays alive. Run `kantutani attach work` again to return to the same terminal.
+
+`--interactive` leaves input to the native TUI. It adds no kantutani hooks and leaves the agent's own settings, hooks and approval prompts alone. You can still use `status`, `read`, `cancel` and `stop`. New managed prompts are rejected before submission.
+
+After the process exits, run `kantutani resume work` and then `kantutani attach work`. With no saved ID, interactive Codex opens its own conversation picker in the working directory. A known ID reopens that conversation directly. Claude Code gets an explicit ID at launch. Interactive Antigravity requires a known ID to resume.
+
+Use `kantutani resume --interactive NAME` to switch an ended session to interactive mode. The choice persists across later resumes. A running terminal keeps its original settings.
+
+## Managed prompts
+
+Start without `--interactive` for automation. Keep the binary at a stable path because hook commands reference it.
+
+```sh
 kantutani start codex --name review --cwd .
 kantutani attach review
 ```
@@ -37,7 +54,7 @@ kantutani resume docs       # reopen the exact saved vendor session
 
 To send a multiline task or keep it out of the process arguments, pipe text to `kantutani prompt review -`. Use the interactive TUI for slash commands, file pickers, approvals and mid-turn steering.
 
-## Native integrations
+## Native integrations for managed prompts
 
 | CLI | Session and answer |
 | --- | --- |
@@ -65,7 +82,7 @@ The native CLIs retain their own permissions and authentication. Use `start --bi
 - A successful send is not proof of completion. A matching native prompt and stop plus a new OSC turn at idle or done are required. A blocked permission question can advance the Core turn counter. If blocked, attach and handle it, then call `wait`. Answer text comes only from hooks.
 - Exit 0 means the requested operation succeeded. Exit 2 from a wait with JSON on stdout means blocked or timed out. The job may still run. Other failures or uncertain outcomes return 1. Usage errors from clap return 2 on stderr.
 - If an RPC disconnects, check `status` and `wait` before taking further action. No automatic resend occurs. For a lost launch reply use `recover NAME` to rebind the matching terminal. If delivery remains ambiguous, inspect the terminal before using `abandon NAME UUID` to release that request. This does not interrupt the agent.
-- `resume` requires a recorded native ID and no live terminal or unresolved request. To import a known ID, use `start AGENT --name NEW --resume UUID`. Vendor history must exist. Core's shell fallback on cold start is disabled. Never send tasks to a replacement shell.
+- `resume` requires no live terminal or unresolved request. Managed sessions also require a recorded native ID. To import a known ID, use `start AGENT --name NEW --resume UUID`. Vendor history must exist. Core's shell fallback on cold start is disabled. Never send tasks to a replacement shell.
 
 ## State and trust
 

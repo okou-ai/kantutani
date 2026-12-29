@@ -184,6 +184,11 @@ pub fn prompt(
                     if nowait { Instant::now() } else { deadline },
                 );
             }
+            ensure!(
+                !snap.data.launch.interactive,
+                "interactive session. Use attach {}",
+                snap.data.name
+            );
             let term = terminal(core, &snap.data)?;
             if reconcile(&mut snap.data, &term) {
                 snap.save()?;

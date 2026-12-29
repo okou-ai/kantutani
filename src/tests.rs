@@ -8,6 +8,7 @@ fn session(agent: Agent) -> Session {
         name: "review".into(),
         launch: Launch {
             agent,
+            interactive: false,
             cwd: "/test".into(),
             binary: "/test/bin".into(),
             model: None,
@@ -220,4 +221,50 @@ fn reject_paths_and_core_addresses() {
 fn cli_schema() {
     use clap::CommandFactory;
     Cli::command().debug_assert();
+}
+
+#[test]
+fn interactive_launch_keeps_native_resume_arguments_without_hook_configuration() {
+    for (agent, start, resume) in [
+        (
+            Agent::Codex,
+            vec!["--no-daemon"],
+            vec!["--no-daemon", "resume", "s1"],
+        ),
+        (
+            Agent::Claude,
+            vec!["--session-id", "s1"],
+            vec!["--resume", "s1"],
+        ),
+        (
+            Agent::Antigravity,
+            vec!["--no-server"],
+            vec!["--no-server", "--conversation", "s1"],
+        ),
+    ] {
+        let mut s = session(agent);
+        s.launch.interactive = true;
+        for (resuming, expected) in [(false, start), (true, resume)] {
+            let params = agent::launch_params(&s, resuming).unwrap();
+            assert_eq!(params["argv"].as_array().unwrap()[1..], expected);
+            assert_eq!(
+                params["env"],
+                json!({"PATH":std::env::var("PATH").unwrap()})
+            );
+            assert_eq!(params["keep"], false);
+        }
+    }
+}
+
+#[test]
+fn older_snapshots_still_require_an_exact_id_for_automation() {
+    let mut saved = serde_json::to_value(session(Agent::Codex)).unwrap();
+    saved["launch"]
+        .as_object_mut()
+        .unwrap()
+        .remove("interactive");
+    saved["native_id"] = Value::Null;
+    let s: Session = serde_json::from_value(saved).unwrap();
+    assert!(!s.launch.interactive);
+    assert!(agent::launch_params(&s, true).is_err());
 }

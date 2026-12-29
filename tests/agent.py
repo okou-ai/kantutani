@@ -11,6 +11,18 @@ import uuid
 from pathlib import Path
 
 args = sys.argv[1:]
+if "--no-daemon" in args:
+    tty.setraw(0)
+    if "KANTUTANI_SESSION" in os.environ:
+        assert args.count("-c") == 4
+        mode = "managed"
+    else:
+        assert not any(k.startswith("KANTUTANI_") for k in os.environ)
+        mode = "interactive"
+    print(f"{mode} {' '.join(args)} END\r", flush=True)
+    print("\033]7501;app=codex:state=idle\a", end="", flush=True)
+    sys.exit(0 if not os.read(0, 1) else 1)
+
 agy = "--no-server" in args
 if agy:
     handler = json.loads(Path(".agents/hooks.json").read_text())["kantutani"]

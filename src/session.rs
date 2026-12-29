@@ -36,7 +36,7 @@ pub fn terminal(core: &mut Core, s: &Session) -> Result<Value> {
 
 pub fn summary(s: &Session, t: &Value) -> Value {
     json!({"name":s.name,"agent":s.agent(),"cwd":s.launch.cwd,"address":s.address,
-        "native_id":s.native_id,"hook_ready":s.bound,"conflict":s.conflict,
+        "native_id":s.native_id,"interactive":s.launch.interactive,"hook_ready":s.bound,"conflict":s.conflict,
         "state":t["state"],"status":t["status"],"request":s.turn.as_ref().map(|r|
            json!({"request_id":r.request_id,"phase":r.phase,"reason":r.reason}))})
 }
@@ -126,7 +126,7 @@ pub fn recover(core: &mut Core, store: &Store) -> Result<Value> {
     bind(store, terms[0].clone())
 }
 
-pub fn resume(core: &mut Core, store: &Store) -> Result<Value> {
+pub fn resume(core: &mut Core, store: &Store, interactive: bool) -> Result<Value> {
     let _input = store.input()?;
     let mut snap = store.load()?;
     let s = &mut snap.data;
@@ -153,6 +153,7 @@ pub fn resume(core: &mut Core, store: &Store) -> Result<Value> {
             "check the live terminal with recover"
         );
     }
+    s.launch.interactive |= interactive;
     s.instance = Uuid::new_v4();
     s.address = None;
     s.bound = false;
