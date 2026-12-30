@@ -18,7 +18,7 @@ Press **Ctrl+\\** to detach. The agent stays alive. Run `kantutani attach work` 
 
 `--interactive` leaves input to the native TUI. It adds no kantutani hooks and leaves the agent's own settings, hooks and approval prompts alone. You can still use `status`, `read`, `cancel` and `stop`. New managed prompts are rejected before submission.
 
-After the process exits, run `kantutani resume work` and then `kantutani attach work`. With no saved ID, interactive Codex opens its own conversation picker in the working directory. A known ID reopens that conversation directly. Claude Code gets an explicit ID at launch. Interactive Antigravity requires a known ID to resume.
+After the process exits, run `kantutani resume work` and then `kantutani attach work`. A saved ID reopens that conversation directly. Without one, interactive Codex opens `codex resume` and interactive Antigravity opens its `/resume` picker in the session's working directory. Choose the conversation to continue. Claude Code gets an explicit ID at launch.
 
 Use `kantutani resume --interactive NAME` to switch an ended session to interactive mode. The choice persists across later resumes. A running terminal keeps its original settings.
 

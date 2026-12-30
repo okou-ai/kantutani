@@ -257,6 +257,25 @@ fn interactive_launch_keeps_native_resume_arguments_without_hook_configuration()
 }
 
 #[test]
+fn antigravity_without_an_id_offers_history_only_to_interactive_users() {
+    let mut s = session(Agent::Antigravity);
+    s.native_id = None;
+    assert!(agent::launch_params(&s, true).is_err());
+
+    s.launch.interactive = true;
+    let params = agent::launch_params(&s, true).unwrap();
+    assert_eq!(
+        params["argv"],
+        json!([
+            s.launch.binary,
+            "--no-server",
+            "--prompt-interactive",
+            "/resume"
+        ])
+    );
+}
+
+#[test]
 fn older_snapshots_still_require_an_exact_id_for_automation() {
     let mut saved = serde_json::to_value(session(Agent::Codex)).unwrap();
     saved["launch"]
