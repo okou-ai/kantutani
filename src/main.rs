@@ -110,7 +110,7 @@ enum Cmd {
     Cancel { name: String },
     /// Terminate the managed PTY. The local session record remains.
     Stop { name: String },
-    /// Reopen a finished session. Interactive Codex can also show its picker.
+    /// Reopen a finished session. Interactive Codex and Antigravity can show their history pickers.
     Resume {
         name: String,
         /// Switch this session to interactive mode on relaunch.

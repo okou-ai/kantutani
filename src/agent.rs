@@ -142,10 +142,12 @@ pub fn launch_params(s: &Session, resume: bool) -> Result<Value> {
         Agent::Antigravity => {
             args.push("--no-server".into());
             if resume {
-                args.extend([
-                    "--conversation".into(),
-                    id.context("no vendor session ID recorded")?.into(),
-                ]);
+                if let Some(id) = id {
+                    args.extend(["--conversation".into(), id.into()]);
+                } else {
+                    // Only interactive sessions can reach this path. Let the user choose.
+                    args.extend(["--prompt-interactive".into(), "/resume".into()]);
+                }
             }
         }
     }
