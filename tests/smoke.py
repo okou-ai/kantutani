@@ -193,8 +193,10 @@ def test():
 
 def extended_address():
     print("Core addresses beyond t19")
+    noop = shutil.which("true")
+    assert noop
     for _ in range(19):
-        hc("run", "/bin/true")
+        hc("run", noop)
     # t1b is Core's twentieth address.
     result = run("start", "codex", "--interactive", "--name", "wide", "--bin", AGENT)
     assert result["address"] == "t1b", result
