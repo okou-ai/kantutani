@@ -124,7 +124,6 @@ pub fn launch_params(s: &Session, resume: bool) -> Result<Value> {
         add_hooks(l.agent, &mut args)?;
         vars["KANTUTANI_HOME"] = json!(crate::store::home()?);
         vars["KANTUTANI_SESSION"] = json!(s.name);
-        vars["KANTUTANI_INSTANCE"] = json!(s.instance);
     }
     match l.agent {
         Agent::Codex => {
@@ -165,5 +164,5 @@ pub fn launch_params(s: &Session, resume: bool) -> Result<Value> {
     }
     Ok(json!({"name":s.name,"cwd":l.cwd,"argv":args,"env":vars,
         "no_parent":true,"no_notify":true,"wait":false,"keep":false,
-        "labels":{"kantutani":s.instance, "agent":l.agent}}))
+        "labels":{"kantutani":s.name, "agent":l.agent}}))
 }

@@ -86,7 +86,7 @@ The native CLIs retain their own permissions and authentication. Use `start --bi
 
 ## State and trust
 
-State lives in `$KANTUTANI_HOME`, defaulting to `$XDG_STATE_HOME/kantutani` or `~/.local/state/kantutani`. Use an absolute private directory (0700). Snapshots and archived replies (0600) include plaintext answers, prompt hashes, session IDs and launch settings. They persist after stop. Set `KANTUTANI_HC` to choose the Core executable. Keep `HC_SESSION` and `HC_SOCKET` consistent. The CLI verifies the Core identity, instance label, address binding and executable before sending input.
+State lives in `$KANTUTANI_HOME`, defaulting to `$XDG_STATE_HOME/kantutani` or `~/.local/state/kantutani`. Use an absolute private directory (0700). Snapshots and archived replies (0600) include plaintext answers, prompt hashes, session IDs and launch settings. They persist after stop. Set `KANTUTANI_HC` to choose the Core executable. Keep `HC_SESSION` and `HC_SOCKET` consistent. Session names stay the same across resumes. The CLI verifies the Core identity, session name, label, terminal address and executable before sending input. Managed hooks must come from the saved Core address (`HC_TERMINAL_ID`).
 
 Use this only with trusted local processes. Any client with Core socket access can run commands with your account. Hooks and OSC data are coordination signals, not authentication. [Core security model](https://github.com/herdrdev/herdr-core/blob/v0.1.23/docs/security.md).
 

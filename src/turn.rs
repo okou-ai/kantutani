@@ -120,7 +120,8 @@ fn can_follow_claude_error(s: &Session) -> bool {
         && s.bound
         && s.turn.as_ref().is_some_and(|prev| {
             prev.phase == Phase::Failed
-                && prev.instance == Some(s.instance)
+                && prev.address.is_some()
+                && prev.address == s.address
                 && prev.native_turn.is_some()
         })
 }
@@ -210,7 +211,7 @@ pub fn prompt(
                 let addr = snap.data.address()?.to_owned();
                 let turn = term["turn"].as_u64().context("missing terminal turn")?;
                 snap.archive()?;
-                let mut request = Turn::new(id, text, snap.data.instance, turn);
+                let mut request = Turn::new(id, text, &addr, turn);
                 request.from_error = term["status"]["state"] == "error";
                 snap.data.turn = Some(request);
                 snap.save()?;

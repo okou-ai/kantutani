@@ -10,19 +10,16 @@ use std::{
     env,
     io::{self, Read},
 };
-use uuid::Uuid;
 
 pub fn record() -> Result<()> {
-    let (Ok(name), Ok(instance)) = (
-        env::var("KANTUTANI_SESSION"),
-        env::var("KANTUTANI_INSTANCE"),
-    ) else {
+    let (Ok(name), Ok(address)) = (env::var("KANTUTANI_SESSION"), env::var("HC_TERMINAL_ID"))
+    else {
         return Ok(());
     }; // an unrelated agy in a workspace with hooks installed
     let v: Value = serde_json::from_reader(io::stdin().take(16 * 1024 * 1024))?;
     let store = Store::open(&name, false)?;
     let mut snap = store.load()?;
-    if snap.data.instance != Uuid::parse_str(&instance)? {
+    if snap.data.address.as_ref() != Some(&address) {
         return Ok(());
     }
     apply(&mut snap.data, &v)?;

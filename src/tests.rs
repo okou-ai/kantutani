@@ -3,7 +3,6 @@ use serde_json::json;
 use store::{Phase, Session, Turn};
 
 fn session(agent: Agent) -> Session {
-    let instance = Uuid::new_v4();
     Session {
         name: "review".into(),
         launch: Launch {
@@ -15,12 +14,11 @@ fn session(agent: Agent) -> Session {
             env: vec![],
         },
         core_id: "core".into(),
-        instance,
         address: Some("t7".into()),
         native_id: Some("s1".into()),
         bound: true,
         conflict: false,
-        turn: Some(Turn::new(Uuid::new_v4(), "hello", instance, 3)),
+        turn: Some(Turn::new(Uuid::new_v4(), "hello", "t7", 3)),
     }
 }
 fn event(name: &str, turn: &str) -> Value {
@@ -92,7 +90,7 @@ fn only_a_bound_claude_failure_on_this_terminal_allows_error_recovery() {
         s.bound = false;
         assert!(turn::ready(&s, &error).is_err());
         s.bound = true;
-        s.instance = Uuid::new_v4();
+        s.address = Some("t1b".into());
         assert!(turn::ready(&s, &error).is_err());
     }
 }
@@ -207,6 +205,8 @@ fn reject_paths_and_core_addresses() {
         ".",
         "..",
         "t1",
+        "t1b",
+        "t9zz",
         "test/other",
         "-k",
         "name.with.dot",
@@ -215,6 +215,13 @@ fn reject_paths_and_core_addresses() {
         assert!(!store::valid_name(name));
     }
     assert!(store::valid_name("test-1_a"));
+    assert!(store::valid_name("t3po"));
+    for address in ["t7", "t10", "t1b", "t9zz"] {
+        assert!(store::local_address(address));
+    }
+    for other in ["t", "t0", "t1a", "t1l", "t1/b", "box/t1", "t1-2", "T1"] {
+        assert!(!store::local_address(other));
+    }
 }
 
 #[test]
