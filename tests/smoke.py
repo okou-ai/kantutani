@@ -152,7 +152,15 @@ def test():
     assert run("wait", "review", "--request-id", first["request_id"], code=1) == first
     assert run("prompt", "review", "failure", "--request-id", second["request_id"], code=1) == second
     run("stop","review")
-    assert run("resume","review")["native_id"] == info["native_id"]
+    resumed = run("resume", "review")
+    assert resumed["native_id"] == info["native_id"]
+    assert resumed["address"] != info["address"]
+    assert run("list")[0]["address"] == resumed["address"]
+    # A late SessionStart on the previous PTY must not mark the new one conflicted.
+    subprocess.run([BIN, "hook"], check=True, timeout=5,
+                   input=json.dumps({"hook_event_name": "SessionStart", "session_id": "old"}).encode(),
+                   env=dict(env, KANTUTANI_SESSION="review", HC_TERMINAL_ID=info["address"]))
+    assert not run("status", "review")["conflict"]
     print("Core restart, detached work and identity checks")
     r = run("prompt","review","slow","--no-wait")
     hc("server","restart")
@@ -162,6 +170,24 @@ def test():
     assert "identity mismatch" in run("prompt","review","bad",code=1)["error"]
     agy_cancel()
     interactive_codex()
+
+
+def extended_address():
+    print("Core addresses beyond t19")
+    for _ in range(19):
+        hc("run", "/bin/true")
+    # t1b is Core's twentieth address.
+    result = run("start", "codex", "--interactive", "--name", "wide", "--bin", AGENT)
+    assert result["address"] == "t1b", result
+    hc("wait", "wide", "--timeout", "5")
+    # Simulate the persisted state left behind by a lost terminal.run reply.
+    state = Path(env["XDG_STATE_HOME"]) / "kantutani/wide/session.json"
+    record = json.loads(state.read_text())
+    record["address"] = None
+    state.write_text(json.dumps(record))
+    assert run("recover", "wide")["address"] == result["address"]
+    assert "interactive" in run("read", "wide")["text"]
+    run("stop", "wide")
     print("PASS")
 
 
@@ -169,7 +195,10 @@ with tempfile.TemporaryDirectory(prefix="kt-",dir="/tmp") as home:
     env = dict(HOME=home, HC_SESSION="test", PATH=os.environ["PATH"],
                XDG_RUNTIME_DIR=home, XDG_CONFIG_HOME=home, XDG_STATE_HOME=home,
                SHELL="/bin/sh", LANG="C.UTF-8", KANTUTANI_HC=HC)
-    try:
-        test()
-    finally:
-        hc("server", "stop")
+    for case in [test, extended_address]:
+        env["HC_SESSION"] = case.__name__
+        env["XDG_STATE_HOME"] = str(Path(home) / case.__name__)
+        try:
+            case()
+        finally:
+            hc("server", "stop")

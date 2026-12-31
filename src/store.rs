@@ -37,8 +37,7 @@ pub enum Phase {
 pub struct Turn {
     pub request_id: Uuid,
     pub fingerprint: String,
-    // Earlier snapshots did not record the terminal instance.
-    pub instance: Option<Uuid>,
+    pub address: Option<String>,
     pub baseline: u64,
     #[serde(default)]
     pub from_error: bool,
@@ -50,11 +49,11 @@ pub struct Turn {
 }
 
 impl Turn {
-    pub fn new(request_id: Uuid, text: &str, instance: Uuid, baseline: u64) -> Self {
+    pub fn new(request_id: Uuid, text: &str, address: &str, baseline: u64) -> Self {
         Self {
             request_id,
             fingerprint: digest(text),
-            instance: Some(instance),
+            address: Some(address.to_owned()),
             baseline,
             from_error: false,
             phase: Phase::Sending,
@@ -83,7 +82,6 @@ impl Turn {
 pub struct Session {
     pub name: String,
     pub launch: Launch,
-    pub instance: Uuid,
     pub core_id: String,
     pub address: Option<String>,
     pub native_id: Option<String>,
@@ -164,15 +162,24 @@ fn private_dir(path: &Path) -> Result<()> {
     Ok(())
 }
 
+// Core 0.1.23 uses a nonzero first digit, then a 30-symbol alphabet.
+pub fn local_address(value: &str) -> bool {
+    let Some(id) = value.strip_prefix('t') else {
+        return false;
+    };
+    id.starts_with(|c: char| matches!(c, '1'..='9'))
+        && id
+            .bytes()
+            .all(|c| b"0123456789bcdfghjkmnpqrstvwxyz".contains(&c))
+}
+
 pub fn valid_name(name: &str) -> bool {
     (1..=32).contains(&name.len())
         && name.as_bytes()[0].is_ascii_lowercase()
         && name
             .bytes()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-' || c == b'_')
-        && !(name.starts_with('t')
-            && name.len() > 1
-            && name[1..].bytes().all(|c| c.is_ascii_digit()))
+        && !local_address(name)
 }
 
 impl Store {

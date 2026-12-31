@@ -1,7 +1,7 @@
 use crate::{
     agent::{Agent, Launch, launch_params},
     core::{Core, Rejected, hc},
-    store::{self, Phase, Session, Store},
+    store::{self, Phase, Session, Snapshot, Store},
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -9,8 +9,14 @@ use std::{fs, process::Command};
 use uuid::Uuid;
 
 pub fn owned(s: &Session, t: &Value) -> Result<()> {
+    let label = &t["labels"]["kantutani"];
+    // Older launches use a UUID label. They may lack an address when the
+    // old client rejected Core addresses such as t1b before saving them.
+    let bound = s.address.as_ref().is_some_and(|a| t["address"] == *a);
+    let legacy = label.as_str().is_some_and(|v| Uuid::parse_str(v).is_ok());
     ensure!(
-        t["labels"]["kantutani"] == s.instance.to_string()
+        (label == s.name.as_str() || legacy)
+            && (s.address.is_none() || bound)
             && t["name"] == s.name
             && t["argv"][0] == s.launch.binary
             && t["keep"] == false,
@@ -55,7 +61,7 @@ pub fn list(core: &mut Core) -> Result<Value> {
         let s = &snap.data;
         let t = terminals
             .iter()
-            .find(|t| owned(s, t).is_ok())
+            .find(|t| s.core_id == core.id && s.address.is_some() && owned(s, t).is_ok())
             .unwrap_or(&Value::Null);
         rows.push(summary(s, t));
     }
@@ -63,27 +69,22 @@ pub fn list(core: &mut Core) -> Result<Value> {
     Ok(json!(rows))
 }
 
-fn bind(store: &Store, t: Value) -> Result<Value> {
-    let mut snap = store.load()?;
+fn bind(mut snap: Snapshot<'_>, t: Value) -> Result<Value> {
     owned(&snap.data, &t)?;
     let address = t["address"].as_str().context("missing address")?;
-    ensure!(
-        address
-            .strip_prefix('t')
-            .and_then(|n| n.parse::<u64>().ok())
-            .is_some(),
-        "expected a local address"
-    );
+    ensure!(store::local_address(address), "expected a local address");
     snap.data.address = Some(address.to_owned());
     snap.save()?;
     Ok(summary(&snap.data, &t))
 }
 
-fn run(core: &mut Core, store: &Store, params: Value) -> Result<Value> {
+// Hold state.lock until the address is saved. A fast SessionStart hook
+// must see its HC_TERMINAL_ID bound even if it runs before the RPC returns.
+fn run(core: &mut Core, snap: Snapshot<'_>, params: Value) -> Result<Value> {
     let t = core.call("terminal.run", params).context(
         "launch did not return a terminal. Check hc ls and use recover before starting again",
     )?;
-    bind(store, t)
+    bind(snap, t)
 }
 
 pub fn start(core: &mut Core, name: String, launch: Launch, resume: Option<Uuid>) -> Result<Value> {
@@ -94,7 +95,6 @@ pub fn start(core: &mut Core, name: String, launch: Launch, resume: Option<Uuid>
         name,
         launch,
         native_id: native_id.map(|x| x.to_string()),
-        instance: Uuid::new_v4(),
         core_id: core.id.clone(),
         bound: false,
         conflict: false,
@@ -103,27 +103,22 @@ pub fn start(core: &mut Core, name: String, launch: Launch, resume: Option<Uuid>
     };
     let params = launch_params(&s, resume.is_some())?;
     store.init(&s)?;
-    run(core, &store, params)
+    run(core, store.load()?, params)
 }
 
 pub fn recover(core: &mut Core, store: &Store) -> Result<Value> {
     let _input = store.input()?;
-    let instance = {
-        let snap = store.load()?;
-        check_core(core, &snap.data)?;
-        snap.data.instance
-    };
-    let rows = core.call(
-        "terminal.list",
-        json!({"all":true,"labels":{"kantutani":instance}}),
-    )?;
-    let terms = rows["terminals"].as_array().context("invalid list")?;
+    let snap = store.load()?;
+    let s = &snap.data;
+    check_core(core, s)?;
+    let target = s.address.as_ref().unwrap_or(&s.name);
+    let t = core.call("terminal.get", json!({"terminal":target}))?;
+    // A name alone can also resolve to the last finished terminal.
     ensure!(
-        terms.len() == 1,
-        "expected exactly one matching terminal, got {}",
-        terms.len()
+        s.address.is_some() || t["state"] == "live",
+        "no live terminal to recover"
     );
-    bind(store, terms[0].clone())
+    bind(snap, t)
 }
 
 pub fn resume(core: &mut Core, store: &Store, interactive: bool) -> Result<Value> {
@@ -144,24 +139,24 @@ pub fn resume(core: &mut Core, store: &Store, interactive: bool) -> Result<Value
             Err(e) => return Err(e),
         }
     } else {
-        let rows = core.call(
-            "terminal.list",
-            json!({"all":true,"labels":{"kantutani":s.instance}}),
-        )?;
+        // A lost launch reply may have left a live terminal with this name.
+        let rows = core.call("terminal.list", json!({}))?;
         ensure!(
-            rows["terminals"].as_array().is_some_and(Vec::is_empty),
+            !rows["terminals"]
+                .as_array()
+                .context("invalid list")?
+                .iter()
+                .any(|t| t["name"] == s.name),
             "check the live terminal with recover"
         );
     }
     s.launch.interactive |= interactive;
-    s.instance = Uuid::new_v4();
     s.address = None;
     s.bound = false;
     s.conflict = false;
     let params = launch_params(s, true)?;
     snap.save()?;
-    drop(snap);
-    run(core, store, params)
+    run(core, snap, params)
 }
 
 pub enum Action {
