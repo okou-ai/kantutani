@@ -1,7 +1,7 @@
 use crate::{
     agent::{Agent, Launch, launch_params},
     core::{Core, Rejected, hc},
-    store::{self, Phase, Session, Store},
+    store::{self, Phase, Session, Snapshot, Store},
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -63,8 +63,7 @@ pub fn list(core: &mut Core) -> Result<Value> {
     Ok(json!(rows))
 }
 
-fn bind(store: &Store, t: Value) -> Result<Value> {
-    let mut snap = store.load()?;
+fn bind(mut snap: Snapshot<'_>, t: Value) -> Result<Value> {
     owned(&snap.data, &t)?;
     let address = t["address"].as_str().context("missing address")?;
     ensure!(
@@ -79,16 +78,16 @@ fn bind(store: &Store, t: Value) -> Result<Value> {
     Ok(summary(&snap.data, &t))
 }
 
-fn run(core: &mut Core, store: &Store, params: Value) -> Result<Value> {
+// Keep the snapshot through binding so a racing resume cannot launch a second PTY.
+fn run(core: &mut Core, snap: Snapshot<'_>, params: Value) -> Result<Value> {
     let t = core.call("terminal.run", params).context(
         "launch did not return a terminal. Check hc ls and use recover before starting again",
     )?;
-    bind(store, t)
+    bind(snap, t)
 }
 
 pub fn start(core: &mut Core, name: String, launch: Launch, resume: Option<Uuid>) -> Result<Value> {
     let store = Store::open(&name, true)?;
-    let _input = store.input()?;
     let native_id = resume.or_else(|| (launch.agent == Agent::Claude).then(Uuid::new_v4));
     let s = Session {
         name,
@@ -102,17 +101,13 @@ pub fn start(core: &mut Core, name: String, launch: Launch, resume: Option<Uuid>
         turn: None,
     };
     let params = launch_params(&s, resume.is_some())?;
-    store.init(&s)?;
-    run(core, &store, params)
+    run(core, store.init(s)?, params)
 }
 
 pub fn recover(core: &mut Core, store: &Store) -> Result<Value> {
-    let _input = store.input()?;
-    let instance = {
-        let snap = store.load()?;
-        check_core(core, &snap.data)?;
-        snap.data.instance
-    };
+    let snap = store.load()?;
+    check_core(core, &snap.data)?;
+    let instance = snap.data.instance;
     let rows = core.call(
         "terminal.list",
         json!({"all":true,"labels":{"kantutani":instance}}),
@@ -123,11 +118,10 @@ pub fn recover(core: &mut Core, store: &Store) -> Result<Value> {
         "expected exactly one matching terminal, got {}",
         terms.len()
     );
-    bind(store, terms[0].clone())
+    bind(snap, terms[0].clone())
 }
 
 pub fn resume(core: &mut Core, store: &Store, interactive: bool) -> Result<Value> {
-    let _input = store.input()?;
     let mut snap = store.load()?;
     let s = &mut snap.data;
     check_core(core, s)?;
@@ -160,8 +154,7 @@ pub fn resume(core: &mut Core, store: &Store, interactive: bool) -> Result<Value
     s.conflict = false;
     let params = launch_params(s, true)?;
     snap.save()?;
-    drop(snap);
-    run(core, store, params)
+    run(core, snap, params)
 }
 
 pub enum Action {
@@ -172,10 +165,6 @@ pub enum Action {
     Attach(bool, u32),
 }
 pub fn action(core: &mut Core, store: &Store, op: Action) -> Result<Option<Value>> {
-    let _input = match op {
-        Action::Attach(false, _) | Action::Stop | Action::Cancel => Some(store.input()?),
-        _ => None,
-    };
     let mut snap = store.load()?;
     let t = terminal(core, &snap.data)?;
     let address = snap.data.address()?.to_owned();
@@ -202,7 +191,6 @@ pub fn action(core: &mut Core, store: &Store, op: Action) -> Result<Option<Value
             if observe {
                 cmd.arg("--observe");
             }
-            // Keep the write lease in this process for the lifetime of the viewer.
             ensure!(cmd.status()?.success(), "viewer disconnected with an error");
             return Ok(None);
         }
@@ -211,7 +199,6 @@ pub fn action(core: &mut Core, store: &Store, op: Action) -> Result<Option<Value
             let request = snap.data.pending().map(|r| r.request_id);
             let agy = snap.data.agent() == Agent::Antigravity
                 && t["status"]["app"] == Agent::Antigravity.app();
-            // Keep the input lease but let hooks and waiters update the request.
             drop(snap);
             let out = core.call(
                 "terminal.interrupt",
@@ -230,10 +217,13 @@ pub fn action(core: &mut Core, store: &Store, op: Action) -> Result<Option<Value
             out
         }
         Action::Stop => {
+            let instance = snap.data.instance;
             drop(snap);
             let out = core.call("terminal.kill", json!({"terminal":address}))?;
             let mut snap = store.load()?;
-            if let Some(r) = snap.data.pending() {
+            if snap.data.instance == instance
+                && let Some(r) = snap.data.pending()
+            {
                 r.fail(Phase::Failed, "terminal stopped by user");
                 snap.save()?;
             }
@@ -245,7 +235,6 @@ pub fn action(core: &mut Core, store: &Store, op: Action) -> Result<Option<Value
 }
 
 pub fn abandon(store: &Store, id: Uuid) -> Result<Value> {
-    let _input = store.input()?;
     let mut snap = store.load()?;
     let Some(t) = snap.data.pending().filter(|r| r.request_id == id) else {
         bail!("no pending request with that ID");

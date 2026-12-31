@@ -1,5 +1,6 @@
 """Black-box tests on real hc with an isolated HOME and HC_SESSION."""
 import concurrent.futures
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -28,33 +29,43 @@ def hc(*args):
     subprocess.run([HC, *args], env=env, check=True, timeout=15, stdout=subprocess.DEVNULL)
 
 
-def view(observe):
+def expect(leader, text):
+    buf = b""
+    deadline = time.monotonic() + 6
+    while text not in buf:
+        assert time.monotonic() < deadline, buf[-300:]
+        if select.select([leader], [], [], .25)[0]:
+            buf += os.read(leader, 8192)
+
+
+@contextmanager
+def view(observe=False):
     leader, managed = pty.openpty()
     args = [BIN, "attach", "review"] + (["--observe"] if observe else [])
     with subprocess.Popen(args, stdin=managed, stdout=managed, stderr=managed, env=env) as p:
         os.close(managed)
         try:
-            buf = b""
-            deadline = time.monotonic() + 6
-            while b"session " not in buf:
-                assert time.monotonic() < deadline, buf[-300:]
-                if select.select([leader], [], [], .25)[0]:
-                    buf += os.read(leader, 8192)
-            if observe:
-                assert run("prompt","review","watching")["answer"] == "answer watching"
-            else:
-                assert "input busy" in run("prompt","review","other",code=1)["error"]
-                os.write(leader, b"manual\r")
-                while b"received manual" not in buf:
-                    assert time.monotonic() < deadline, buf[-300:]
-                    if select.select([leader], [], [], .25)[0]:
-                        buf += os.read(leader, 8192)
+            expect(leader, b"session ")
+            yield leader
             os.write(leader, b"\x1c")  # Ctrl+backslash
             assert p.wait(timeout=5) == 0
         finally:
             os.close(leader)
             if p.poll() is None:
                 p.kill()
+
+
+def shared_input():
+    with view() as first:
+        with view() as second, view(observe=True) as observer:
+            os.write(first, b"left\r")
+            expect(second, b"received left")
+            os.write(second, b"right\r")
+            expect(first, b"received right")
+            assert run("prompt", "review", "watching")["answer"] == "answer watching"
+            expect(observer, b"received watching")
+        os.write(first, b"alone\r")
+        expect(first, b"received alone")
 
 
 def interrupt_agy(text):
@@ -128,17 +139,17 @@ def test():
     run("prompt", "review", "changed", "--request-id", rid, code=1)
     assert run("read", "review")["text"].count("received a") == 1
     print("Interactive attach, detach and read-only viewer")
-    view(False)
-    view(True)
+    shared_input()
     print("Blocked, cancel, uncertain, error")
     r = run("prompt","review","block",code=2)
     assert r["phase"] == "blocked"
     run("prompt","review","unrelated",code=1)
     hc("keys","review","y")
     assert run("wait","review")["answer"] == "answer block"
-    run("prompt","review","cancel","--no-wait")
-    run("cancel","review")
-    assert run("wait","review",code=1)["reason"] == "interrupted"
+    with view():
+        run("prompt", "review", "cancel", "--no-wait")
+        run("cancel", "review")
+        assert run("wait", "review", code=1)["reason"] == "interrupted"
     r = run("prompt","review","silent","--timeout","2",code=2)
     assert r["phase"] == "timeout"
     run("abandon","review",str(uuid.uuid4()),code=1)
@@ -152,7 +163,15 @@ def test():
     assert run("wait", "review", "--request-id", first["request_id"], code=1) == first
     assert run("prompt", "review", "failure", "--request-id", second["request_id"], code=1) == second
     run("stop","review")
-    assert run("resume","review")["native_id"] == info["native_id"]
+    print("Concurrent resume launches only one replacement")
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        resumes = list(pool.map(lambda _: subprocess.run(
+            [BIN, "resume", "review"], capture_output=True, env=env, timeout=20
+        ), range(2)))
+    assert sorted(p.returncode for p in resumes) == [0, 1], resumes
+    winner = next(p for p in resumes if p.returncode == 0)
+    assert json.loads(winner.stdout)["native_id"] == info["native_id"]
+    assert b"already live" in next(p for p in resumes if p.returncode == 1).stderr
     print("Core restart, detached work and identity checks")
     r = run("prompt","review","slow","--no-wait")
     hc("server","restart")
