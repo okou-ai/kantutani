@@ -89,7 +89,6 @@ fn run(core: &mut Core, snap: Snapshot<'_>, params: Value) -> Result<Value> {
 
 pub fn start(core: &mut Core, name: String, launch: Launch, resume: Option<Uuid>) -> Result<Value> {
     let store = Store::open(&name, true)?;
-    let _input = store.input()?;
     let native_id = resume.or_else(|| (launch.agent == Agent::Claude).then(Uuid::new_v4));
     let s = Session {
         name,
@@ -102,12 +101,10 @@ pub fn start(core: &mut Core, name: String, launch: Launch, resume: Option<Uuid>
         turn: None,
     };
     let params = launch_params(&s, resume.is_some())?;
-    store.init(&s)?;
-    run(core, store.load()?, params)
+    run(core, store.init(s)?, params)
 }
 
 pub fn recover(core: &mut Core, store: &Store) -> Result<Value> {
-    let _input = store.input()?;
     let snap = store.load()?;
     let s = &snap.data;
     check_core(core, s)?;
@@ -122,7 +119,6 @@ pub fn recover(core: &mut Core, store: &Store) -> Result<Value> {
 }
 
 pub fn resume(core: &mut Core, store: &Store, interactive: bool) -> Result<Value> {
-    let _input = store.input()?;
     let mut snap = store.load()?;
     let s = &mut snap.data;
     check_core(core, s)?;
@@ -167,10 +163,6 @@ pub enum Action {
     Attach(bool, u32),
 }
 pub fn action(core: &mut Core, store: &Store, op: Action) -> Result<Option<Value>> {
-    let _input = match op {
-        Action::Attach(false, _) | Action::Stop | Action::Cancel => Some(store.input()?),
-        _ => None,
-    };
     let mut snap = store.load()?;
     let t = terminal(core, &snap.data)?;
     let address = snap.data.address()?.to_owned();
@@ -197,7 +189,6 @@ pub fn action(core: &mut Core, store: &Store, op: Action) -> Result<Option<Value
             if observe {
                 cmd.arg("--observe");
             }
-            // Keep the write lease in this process for the lifetime of the viewer.
             ensure!(cmd.status()?.success(), "viewer disconnected with an error");
             return Ok(None);
         }
@@ -206,7 +197,6 @@ pub fn action(core: &mut Core, store: &Store, op: Action) -> Result<Option<Value
             let request = snap.data.pending().map(|r| r.request_id);
             let agy = snap.data.agent() == Agent::Antigravity
                 && t["status"]["app"] == Agent::Antigravity.app();
-            // Keep the input lease but let hooks and waiters update the request.
             drop(snap);
             let out = core.call(
                 "terminal.interrupt",
@@ -228,7 +218,9 @@ pub fn action(core: &mut Core, store: &Store, op: Action) -> Result<Option<Value
             drop(snap);
             let out = core.call("terminal.kill", json!({"terminal":address}))?;
             let mut snap = store.load()?;
-            if let Some(r) = snap.data.pending() {
+            if snap.data.address.as_ref() == Some(&address)
+                && let Some(r) = snap.data.pending()
+            {
                 r.fail(Phase::Failed, "terminal stopped by user");
                 snap.save()?;
             }
@@ -240,7 +232,6 @@ pub fn action(core: &mut Core, store: &Store, op: Action) -> Result<Option<Value
 }
 
 pub fn abandon(store: &Store, id: Uuid) -> Result<Value> {
-    let _input = store.input()?;
     let mut snap = store.load()?;
     let Some(t) = snap.data.pending().filter(|r| r.request_id == id) else {
         bail!("no pending request with that ID");

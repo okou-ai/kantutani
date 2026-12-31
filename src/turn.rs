@@ -208,7 +208,6 @@ pub fn prompt(
             } else if ready(&snap.data, &term)? {
                 // Serialize admission and reserve before crossing the RPC boundary.
                 // Never hold state.lock across send: native hooks need it too.
-                let _input = store.input()?;
                 let addr = snap.data.address()?.to_owned();
                 let turn = term["turn"].as_u64().context("missing terminal turn")?;
                 snap.archive()?;

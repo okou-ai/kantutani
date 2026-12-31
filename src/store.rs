@@ -201,27 +201,33 @@ impl Store {
         File::open(&self.0)?.sync_all()?;
         Ok(())
     }
-    pub fn lock(&self, name: &str) -> Result<File> {
-        Ok(OpenOptions::new()
+    fn state_lock(&self) -> Result<File> {
+        let f = OpenOptions::new()
             .create(true)
             .truncate(false)
             .read(true)
             .write(true)
             .mode(0o600)
-            .open(self.0.join(name))?)
-    }
-    pub fn init(&self, session: &Session) -> Result<()> {
-        let f = self.lock("state.lock")?;
+            .open(self.0.join("state.lock"))?;
         f.lock()?;
+        Ok(f)
+    }
+    pub fn init(&self, data: Session) -> Result<Snapshot<'_>> {
+        let guard = self.state_lock()?;
         ensure!(
             !self.0.join("session.json").try_exists()?,
             "session already exists. Use status or resume"
         );
-        self.write("session.json", session)
+        let snap = Snapshot {
+            store: self,
+            _guard: guard,
+            data,
+        };
+        snap.save()?;
+        Ok(snap)
     }
     pub fn load(&self) -> Result<Snapshot<'_>> {
-        let f = self.lock("state.lock")?;
-        f.lock()?;
+        let f = self.state_lock()?;
         let data = serde_json::from_reader(
             File::open(self.0.join("session.json")).context("missing session record")?,
         )?;
@@ -230,13 +236,5 @@ impl Store {
             _guard: f,
             data,
         })
-    }
-    /// Both a managed writer and a send need this lease. Observers never do.
-    pub fn input(&self) -> Result<File> {
-        let guard = self.lock("input.lock")?;
-        guard
-            .try_lock()
-            .context("input busy. Detach the interactive writer or wait for the send")?;
-        Ok(guard)
     }
 }
